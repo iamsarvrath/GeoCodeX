@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'screens/admin_setup_screen.dart';
+import 'screens/map_screen.dart';  // 👈 add this line
+
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -13,7 +15,8 @@ class GeoCodeXApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return const MaterialApp(
       debugShowCheckedModeBanner: false,
-      home: AdminSetupScreen(),
+     home: MapScreen(),
+
     );
   }
 }
