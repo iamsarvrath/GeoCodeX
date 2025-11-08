@@ -6,13 +6,18 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:location/location.dart';
 
+import '../services/auth_service.dart';
 import '../services/database_service.dart';
 import '../services/geocode_service.dart';
+import 'auth_setup_screen.dart';
 
 /// Map screen that visualises the arena, renders a dynamic grid overlay,
 /// and lets rescuers locate specific geocode cells.
+/// Role-based: Rescuers see all markers + grid tools, Victims have limited access.
 class MapScreen extends StatefulWidget {
-  const MapScreen({super.key});
+  final String role;
+
+  const MapScreen({super.key, required this.role});
 
   @override
   State<MapScreen> createState() => _MapScreenState();
@@ -22,6 +27,7 @@ class _MapScreenState extends State<MapScreen> {
   final MapController _mapController = MapController();
   final TextEditingController _codeController = TextEditingController();
   final Location _location = Location();
+  final AuthService _authService = AuthService();
 
   GeoCodeService? _geoService;
   LatLng? _arenaCenter;
@@ -34,6 +40,9 @@ class _MapScreenState extends State<MapScreen> {
   List<Marker> _staticMarkers = [];
 
   StreamSubscription<MapEvent>? _mapEventsSub;
+
+  bool get _isRescuer => widget.role == 'rescuer';
+  bool get _isVictim => widget.role == 'victim';
 
   @override
   void initState() {
@@ -88,6 +97,11 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   List<Marker> _buildMockMarkers(LatLng center) {
+    // Only show markers if user is a rescuer
+    if (!_isRescuer) {
+      return [];
+    }
+
     const offset = 0.0008;
     return [
       Marker(
@@ -120,6 +134,11 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   void _toggleGrid() {
+    // Only rescuers can toggle grid
+    if (!_isRescuer) {
+      _showSnackBar('Grid tools are only available for Rescuers', isError: true);
+      return;
+    }
     setState(() {
       _gridVisible = !_gridVisible;
     });
@@ -161,6 +180,12 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   Future<void> _handleLocateCode() async {
+    // Victims can only share location, not locate codes
+    if (_isVictim) {
+      _showSnackBar('Code location is only available for Rescuers', isError: true);
+      return;
+    }
+
     final code = _codeController.text.trim().toUpperCase();
     if (code.length != 7) {
       _showSnackBar('Please enter a 7-character code.', isError: true);
@@ -198,9 +223,38 @@ class _MapScreenState extends State<MapScreen> {
     }
   }
 
+  Future<void> _handleLogout() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Logout'),
+        content: const Text('Are you sure you want to logout?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Logout'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm == true) {
+      await _authService.logout();
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (context) => const AuthSetupScreen()),
+      );
+    }
+  }
+
   void _updateGridOverlay() {
     if (!mounted) return;
-    if (!_gridVisible || _geoService == null) {
+    // Only show grid for rescuers
+    if (!_isRescuer || !_gridVisible || _geoService == null) {
       setState(() {
         _gridPolygons = [];
       });
@@ -360,7 +414,14 @@ class _MapScreenState extends State<MapScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('GeoCodeX – Mission Map'),
+        title: Text('GeoCodeX – Mission Map (${widget.role.toUpperCase()})'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.logout),
+            tooltip: 'Logout',
+            onPressed: _handleLogout,
+          ),
+        ],
       ),
       body: Stack(
         children: [
@@ -394,42 +455,76 @@ class _MapScreenState extends State<MapScreen> {
                 MarkerLayer(markers: _staticMarkers),
             ],
           ),
-          Positioned(
-            top: 16,
-            left: 16,
-            right: 16,
-            child: Card(
-              margin: EdgeInsets.zero,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      'Arena center: '
-                      '${_arenaCenter!.latitude.toStringAsFixed(6)}, '
-                      '${_arenaCenter!.longitude.toStringAsFixed(6)}',
-                      style: Theme.of(context).textTheme.bodyMedium,
-                    ),
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: _codeController,
-                      textCapitalization: TextCapitalization.characters,
-                      decoration: const InputDecoration(
-                        labelText: 'Enter 5-character grid code',
-                        border: OutlineInputBorder(),
+          if (_isRescuer)
+            Positioned(
+              top: 16,
+              left: 16,
+              right: 16,
+              child: Card(
+                margin: EdgeInsets.zero,
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Arena center: '
+                        '${_arenaCenter!.latitude.toStringAsFixed(6)}, '
+                        '${_arenaCenter!.longitude.toStringAsFixed(6)}',
+                        style: Theme.of(context).textTheme.bodyMedium,
                       ),
-                      maxLength: 7,
-                    ),
-                    ElevatedButton(
-                      onPressed: _handleLocateCode,
-                      child: const Text('Locate Code'),
-                    ),
-                  ],
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: _codeController,
+                        textCapitalization: TextCapitalization.characters,
+                        decoration: const InputDecoration(
+                          labelText: 'Enter 7-character grid code',
+                          border: OutlineInputBorder(),
+                        ),
+                        maxLength: 7,
+                      ),
+                      ElevatedButton(
+                        onPressed: _handleLocateCode,
+                        child: const Text('Locate Code'),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
+          if (_isVictim)
+            Positioned(
+              top: 16,
+              left: 16,
+              right: 16,
+              child: Card(
+                margin: EdgeInsets.zero,
+                color: Colors.red.withOpacity(0.1),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(Icons.info_outline, color: Colors.red.shade700),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Victim Mode: You can share your location and geocode.',
+                              style: TextStyle(
+                                color: Colors.red.shade700,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
       floatingActionButton: Padding(
@@ -437,26 +532,39 @@ class _MapScreenState extends State<MapScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            FloatingActionButton.extended(
-              heroTag: 'toggle_grid',
-              onPressed: _toggleGrid,
-              icon: Icon(_gridVisible ? Icons.grid_off : Icons.grid_on),
-              label: Text(_gridVisible ? 'Hide Grid' : 'Show Grid'),
-            ),
-            const SizedBox(height: 12),
+            if (_isRescuer) ...[
+              FloatingActionButton.extended(
+                heroTag: 'toggle_grid',
+                onPressed: _toggleGrid,
+                icon: Icon(_gridVisible ? Icons.grid_off : Icons.grid_on),
+                label: Text(_gridVisible ? 'Hide Grid' : 'Show Grid'),
+              ),
+              const SizedBox(height: 12),
+              FloatingActionButton.extended(
+                heroTag: 'locate_code',
+                onPressed: _handleLocateCode,
+                icon: const Icon(Icons.search),
+                label: const Text('Locate Code'),
+              ),
+              const SizedBox(height: 12),
+            ],
             FloatingActionButton.extended(
               heroTag: 'my_location',
               onPressed: _goToMyLocation,
               icon: const Icon(Icons.my_location),
               label: const Text('My Location'),
             ),
-            const SizedBox(height: 12),
-            FloatingActionButton.extended(
-              heroTag: 'locate_code',
-              onPressed: _handleLocateCode,
-              icon: const Icon(Icons.search),
-              label: const Text('Locate Code'),
-            ),
+            if (_isVictim) ...[
+              const SizedBox(height: 12),
+              FloatingActionButton.extended(
+                heroTag: 'share_location',
+                onPressed: () {
+                  _showSnackBar('Location sharing feature coming in Phase 5B');
+                },
+                icon: const Icon(Icons.share_location),
+                label: const Text('Share Location'),
+              ),
+            ],
           ],
         ),
       ),
