@@ -66,7 +66,6 @@ class _MapScreenState extends State<MapScreen> {
   @override
   void initState() {
     super.initState();
-    // Generate random offsets for emulator testing
     final random = math.Random();
     _latOffset = (random.nextDouble() - 0.5) * 0.002; // ±0.001 degrees
     _lonOffset = (random.nextDouble() - 0.5) * 0.002; // ±0.001 degrees
@@ -87,7 +86,6 @@ class _MapScreenState extends State<MapScreen> {
   Future<void> _initialiseData() async {
     final dbService = DatabaseService();
     try {
-      // Get saved username
       _currentUsername = await _authService.getSavedUsername() ?? 'unknown';
 
       final settings = await dbService.getSettings();
@@ -97,50 +95,33 @@ class _MapScreenState extends State<MapScreen> {
       final geoService = GeoCodeService(centerLat: lat, centerLon: lon);
       final center = LatLng(lat, lon);
 
-      // Apply random offset for emulator testing
-      final offsetCenter = LatLng(
-        center.latitude + _latOffset,
-        center.longitude + _lonOffset,
-      );
+      final offsetCenter = LatLng(center.latitude + _latOffset, center.longitude + _lonOffset);
 
       setState(() {
         _geoService = geoService;
         _arenaCenter = center;
-        _currentLocation = offsetCenter; // Use offset center for initial position
+        _currentLocation = offsetCenter;
         _isLoading = false;
       });
 
-      // ignore: avoid_print
-      print('[Map] Initialized with offset: lat=${_latOffset.toStringAsFixed(6)}, lon=${_lonOffset.toStringAsFixed(6)}');
-
-      // Center map automatically when data is ready
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _mapController.move(center, _currentZoom);
       });
 
-      // Listen for map camera movements
       _mapEventsSub = _mapController.mapEventStream.listen((event) {
         _currentZoom = event.camera.zoom;
         _updateGridOverlay();
       });
 
       WidgetsBinding.instance.addPostFrameCallback((_) => _updateGridOverlay());
-
-      // Initialize peer sync
       await _initializePeerSync();
-
-      // Start location tracking for broadcasting
       _startLocationTracking();
 
-      // Load unread chat count
       if (_currentUsername != null) {
         final count = await _authDb.getUnreadCount(_currentUsername!);
-        setState(() {
-          _unreadChatCount = count;
-        });
+        setState(() => _unreadChatCount = count);
       }
 
-      // If locateCode is provided, locate it on the map
       if (widget.locateCode != null && _geoService != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           _codeController.text = widget.locateCode!;
@@ -149,48 +130,29 @@ class _MapScreenState extends State<MapScreen> {
       }
     } catch (error) {
       if (!mounted) return;
-      setState(() {
-        _isLoading = false;
-      });
+      setState(() => _isLoading = false);
       _showSnackBar('Failed to load arena center: $error', isError: true);
     }
   }
 
   Future<void> _initializePeerSync() async {
-    if (_currentLocation == null || _currentUsername == null) {
-      return;
-    }
-
+    if (_currentLocation == null || _currentUsername == null) return;
     try {
-      // Set up peer update callback
       _peerSync.onPeerUpdate = (username, role, position) {
-        // ignore: avoid_print
-        print('[MAP] Received update for $username ($role) at ${position.latitude}, ${position.longitude}');
         if (!mounted) return;
         setState(() {
           _updatePeerMarker(username, role, position);
           _syncActive = _peerMarkers.isNotEmpty;
-          // Force rebuild to ensure markers are visible
         });
       };
 
-      // Set up chat received callback
       _peerSync.onChatReceived = (from, to, message) async {
         if (!mounted) return;
-        // Save message to database
-        await _authDb.saveMessage(
-          sender: from,
-          receiver: to,
-          message: message,
-        );
-        // Refresh unread count
+        await _authDb.saveMessage(sender: from, receiver: to, message: message);
         if (_currentUsername != null) {
           final count = await _authDb.getUnreadCount(_currentUsername!);
-          setState(() {
-            _unreadChatCount = count;
-          });
+          setState(() => _unreadChatCount = count);
         }
-        // Show notification
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -209,14 +171,13 @@ class _MapScreenState extends State<MapScreen> {
         }
       };
 
-      // Periodically clean up markers for peers that are no longer active
       _markerCleanupTimer = Timer.periodic(const Duration(seconds: 5), (timer) {
         if (!mounted) {
           timer.cancel();
           return;
         }
         final activePeers = _peerSync.peerPositions.keys.toSet();
-        final toRemove = _peerMarkers.keys.where((key) => !activePeers.contains(key)).toList();
+        final toRemove = _peerMarkers.keys.where((k) => !activePeers.contains(k)).toList();
         if (toRemove.isNotEmpty) {
           setState(() {
             for (final key in toRemove) {
@@ -224,21 +185,16 @@ class _MapScreenState extends State<MapScreen> {
             }
             _syncActive = _peerMarkers.isNotEmpty;
           });
-          // ignore: avoid_print
-          print('[Map] Removed ${toRemove.length} stale marker(s)');
         }
       });
 
-      // Start peer sync - both rescuers and victims broadcast
       await _peerSync.start(
         username: _currentUsername!,
         role: widget.role,
         currentPosition: _currentLocation!,
       );
 
-      setState(() {
-        _syncActive = true;
-      });
+      setState(() => _syncActive = true);
     } catch (e) {
       if (!mounted) return;
       _showSnackBar('Failed to start peer sync: $e', isError: true);
@@ -246,14 +202,12 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   void _updatePeerMarker(String username, String role, LatLng position) {
-    // Determine marker color based on role
-    final markerColor = role.toLowerCase() == 'rescuer' 
-        ? Colors.blueAccent 
+    final color = role.toLowerCase() == 'rescuer'
+        ? Colors.blueAccent
         : role.toLowerCase() == 'victim'
             ? Colors.redAccent
             : Colors.orangeAccent;
 
-    // Create marker with tap handling - use larger, more visible icon
     _peerMarkers[username] = Marker(
       point: position,
       width: 50,
@@ -262,24 +216,14 @@ class _MapScreenState extends State<MapScreen> {
         onTap: () => _showPeerBottomSheet(username, role, position),
         child: Container(
           decoration: BoxDecoration(
-            color: markerColor.withOpacity(0.2),
+            color: color.withOpacity(0.2),
             shape: BoxShape.circle,
-            border: Border.all(color: markerColor, width: 3),
+            border: Border.all(color: color, width: 3),
           ),
-          child: Icon(
-            Icons.location_pin,
-            color: markerColor,
-            size: 42,
-          ),
+          child: Icon(Icons.location_pin, color: color, size: 42),
         ),
       ),
     );
-
-    // Debug logging
-    // ignore: avoid_print
-    print('[MAP] Updated peer marker for $username ($role) at ${position.latitude.toStringAsFixed(6)}, ${position.longitude.toStringAsFixed(6)}');
-    // ignore: avoid_print
-    print('[MAP] Total peer markers: ${_peerMarkers.length}');
   }
 
   void _showPeerBottomSheet(String username, String role, LatLng position) {
@@ -291,19 +235,13 @@ class _MapScreenState extends State<MapScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              username,
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
+            Text(username, style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 8),
             Text('Role: ${role.toUpperCase()}'),
             const SizedBox(height: 8),
-            Text(
-              'Location: ${position.latitude.toStringAsFixed(6)}, ${position.longitude.toStringAsFixed(6)}',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
+            Text('Location: ${position.latitude.toStringAsFixed(6)}, ${position.longitude.toStringAsFixed(6)}'),
             const SizedBox(height: 16),
-            if (_isVictim && role == 'rescuer') ...[
+            if (_isVictim && role == 'rescuer')
               ElevatedButton.icon(
                 onPressed: () {
                   Navigator.pop(context);
@@ -312,17 +250,11 @@ class _MapScreenState extends State<MapScreen> {
                 icon: const Icon(Icons.send),
                 label: const Text('Send My Code'),
               ),
-            ],
             const SizedBox(height: 8),
             ElevatedButton.icon(
               onPressed: () {
                 Navigator.pop(context);
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => const ChatScreen(),
-                  ),
-                );
+                Navigator.push(context, MaterialPageRoute(builder: (_) => const ChatScreen()));
               },
               icon: const Icon(Icons.chat),
               label: const Text('Open Chat'),
@@ -338,167 +270,29 @@ class _MapScreenState extends State<MapScreen> {
       _showSnackBar('Location not available', isError: true);
       return;
     }
-
     try {
-      // Generate geocode from current location
       final code = _geoService!.latLonToCode(
         _currentLocation!.latitude,
         _currentLocation!.longitude,
       );
-
       final message = 'Help! My code is: $code';
-
-      // Save to database
-      await _authDb.saveMessage(
-        sender: _currentUsername!,
-        receiver: peerUsername,
-        message: message,
-      );
-
-      // Send via peer sync
-      _peerSync.sendMessage(
-        from: _currentUsername!,
-        to: peerUsername,
-        message: message,
-      );
-
+      await _authDb.saveMessage(sender: _currentUsername!, receiver: peerUsername, message: message);
+      _peerSync.sendMessage(from: _currentUsername!, to: peerUsername, message: message);
       _showSnackBar('Code sent to $peerUsername: $code');
     } catch (e) {
       _showSnackBar('Failed to send code: $e', isError: true);
     }
   }
 
-  void _startLocationTracking() async {
-    try {
-      var serviceEnabled = await _location.serviceEnabled();
-      if (!serviceEnabled) {
-        serviceEnabled = await _location.requestService();
-        if (!serviceEnabled) return;
-      }
-
-      var permission = await _location.hasPermission();
-      if (permission == PermissionStatus.denied) {
-        permission = await _location.requestPermission();
-        if (permission != PermissionStatus.granted) return;
-      }
-
-      // Get initial location
-      final locationData = await _location.getLocation();
-      if (locationData.latitude != null && locationData.longitude != null) {
-        setState(() {
-          _currentLocation = LatLng(locationData.latitude!, locationData.longitude!);
-        });
-
-        // Update peer sync with new location
-        // Only update if location is valid (not null)
-        if (_peerSync.isRunning && 
-            _currentUsername != null && 
-            _currentLocation != null &&
-            locationData.latitude != null && 
-            locationData.longitude != null) {
-          try {
-            _peerSync.updateLocation(
-              username: _currentUsername!,
-              role: widget.role,
-              position: _currentLocation!,
-            );
-          } catch (e) {
-            // Silently ignore location update errors (e.g., coordinates outside arena)
-            // ignore: avoid_print
-            print('Location update error: $e');
-          }
-        }
-      }
-
-      // Listen for location updates
-      _locationSubscription = _location.onLocationChanged.listen((locationData) {
-        if (locationData.latitude != null && locationData.longitude != null) {
-          setState(() {
-            _currentLocation = LatLng(locationData.latitude!, locationData.longitude!);
-          });
-
-          // Update peer sync with new location (all roles broadcast)
-          if (_peerSync.isRunning && 
-              _currentUsername != null && 
-              _currentLocation != null &&
-              locationData.latitude != null && 
-              locationData.longitude != null) {
-            try {
-              _peerSync.updateLocation(
-                username: _currentUsername!,
-                role: widget.role,
-                position: _currentLocation!,
-              );
-            } catch (e) {
-              // Silently ignore location update errors
-              // ignore: avoid_print
-              print('Location update error: $e');
-            }
-          }
-        }
-      });
-    } catch (e) {
-      print('Location tracking error: $e');
-    }
-  }
-
-
-  void _toggleGrid() {
-    // Only rescuers can toggle grid
-    if (!_isRescuer) {
-      _showSnackBar('Grid tools are only available for Rescuers', isError: true);
-      return;
-    }
-    setState(() {
-      _gridVisible = !_gridVisible;
-    });
-    _updateGridOverlay();
-  }
-
-  Future<void> _goToMyLocation() async {
-    try {
-      var serviceEnabled = await _location.serviceEnabled();
-      if (!serviceEnabled) {
-        serviceEnabled = await _location.requestService();
-        if (!serviceEnabled) {
-          _showSnackBar('Location services are disabled.', isError: true);
-          return;
-        }
-      }
-
-      var permission = await _location.hasPermission();
-      if (permission == PermissionStatus.denied) {
-        permission = await _location.requestPermission();
-        if (permission != PermissionStatus.granted) {
-          _showSnackBar('Location permission denied.', isError: true);
-          return;
-        }
-      }
-
-      final data = await _location.getLocation();
-      if (data.latitude == null || data.longitude == null) {
-        _showSnackBar('Unable to determine current location.', isError: true);
-        return;
-      }
-
-      final destination = LatLng(data.latitude!, data.longitude!);
-      _mapController.move(destination, math.max(_currentZoom, 16));
-      _showSnackBar('Centered on your current location.');
-    } catch (error) {
-      _showSnackBar('Location lookup failed: $error', isError: true);
-    }
-  }
-
   Future<void> _handleLocateCode() async {
-    // Victims can only share location, not locate codes
     if (_isVictim) {
       _showSnackBar('Code location is only available for Rescuers', isError: true);
       return;
     }
 
     final code = _codeController.text.trim().toUpperCase();
-    if (code.length != 7) {
-      _showSnackBar('Please enter a 7-character code.', isError: true);
+    if (code.length != 5) {
+      _showSnackBar('Please enter a 5-character Base-36 code.', isError: true);
       return;
     }
 
@@ -533,61 +327,66 @@ class _MapScreenState extends State<MapScreen> {
     }
   }
 
-  Future<void> _handleSendHelp() async {
-    if (_currentLocation == null || _currentUsername == null) {
-      _showSnackBar('Location not available', isError: true);
-      return;
-    }
+  void _startLocationTracking() async {
+    try {
+      var serviceEnabled = await _location.serviceEnabled();
+      if (!serviceEnabled) {
+        serviceEnabled = await _location.requestService();
+        if (!serviceEnabled) return;
+      }
 
-    // Update location immediately (will trigger broadcast)
-    if (_peerSync.isRunning) {
-      _peerSync.updateLocation(
-        username: _currentUsername!,
-        role: widget.role,
-        position: _currentLocation!,
-      );
-      _showSnackBar('Help request sent! Rescuers will see your location.');
-    } else {
-      _showSnackBar('Peer sync not active', isError: true);
+      var permission = await _location.hasPermission();
+      if (permission == PermissionStatus.denied) {
+        permission = await _location.requestPermission();
+        if (permission != PermissionStatus.granted) return;
+      }
+
+      final locationData = await _location.getLocation();
+      if (locationData.latitude != null && locationData.longitude != null) {
+        setState(() {
+          _currentLocation = LatLng(locationData.latitude!, locationData.longitude!);
+        });
+        if (_peerSync.isRunning && _currentUsername != null && _currentLocation != null) {
+          _peerSync.updateLocation(
+            username: _currentUsername!,
+            role: widget.role,
+            position: _currentLocation!,
+          );
+        }
+      }
+
+      _locationSubscription = _location.onLocationChanged.listen((data) {
+        if (data.latitude != null && data.longitude != null) {
+          setState(() {
+            _currentLocation = LatLng(data.latitude!, data.longitude!);
+          });
+          if (_peerSync.isRunning && _currentUsername != null && _currentLocation != null) {
+            _peerSync.updateLocation(
+              username: _currentUsername!,
+              role: widget.role,
+              position: _currentLocation!,
+            );
+          }
+        }
+      });
+    } catch (e) {
+      print('Location tracking error: $e');
     }
   }
 
-  Future<void> _handleLogout() async {
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Logout'),
-        content: const Text('Are you sure you want to logout?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Logout'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirm == true) {
-      _peerSync.stop();
-      await _authService.logout();
-      if (!mounted) return;
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (context) => const AuthSetupScreen()),
-      );
+  void _toggleGrid() {
+    if (!_isRescuer) {
+      _showSnackBar('Grid tools are only available for Rescuers', isError: true);
+      return;
     }
+    setState(() => _gridVisible = !_gridVisible);
+    _updateGridOverlay();
   }
 
   void _updateGridOverlay() {
     if (!mounted) return;
-    // Only show grid for rescuers
     if (!_isRescuer || !_gridVisible || _geoService == null) {
-      setState(() {
-        _gridPolygons = [];
-      });
+      setState(() => _gridPolygons = []);
       return;
     }
 
@@ -599,9 +398,7 @@ class _MapScreenState extends State<MapScreen> {
     final zoom = camera.zoom;
 
     if (zoom < 15) {
-      setState(() {
-        _gridPolygons = [];
-      });
+      setState(() => _gridPolygons = []);
       return;
     }
 
@@ -610,59 +407,27 @@ class _MapScreenState extends State<MapScreen> {
 
     int clampIndex(num value) => value.clamp(0, maxIndex).toInt();
 
-    int lonToIndexMin(double lon) {
-      final raw = ((lon - service.leftLon) * service.metersPerDegLon) /
-          service.cellSizeM;
-      return clampIndex(raw.floor());
-    }
+    int lonToIndex(double lon) =>
+        clampIndex(((lon - service.leftLon) * service.metersPerDegLon) / service.cellSizeM);
 
-    int lonToIndexMax(double lon) {
-      final raw = ((lon - service.leftLon) * service.metersPerDegLon) /
-          service.cellSizeM;
-      return clampIndex(raw.ceil());
-    }
+    int latToIndex(double lat) =>
+        clampIndex(((service.topLat - lat) * service.metersPerDegLat) / service.cellSizeM);
 
-    int latToIndexMin(double lat) {
-      final raw = ((service.topLat - lat) * service.metersPerDegLat) /
-          service.cellSizeM;
-      return clampIndex(raw.floor());
-    }
-
-    int latToIndexMax(double lat) {
-      final raw = ((service.topLat - lat) * service.metersPerDegLat) /
-          service.cellSizeM;
-      return clampIndex(raw.ceil());
-    }
-
-    var startX = lonToIndexMin(bounds.west);
-    var endX = lonToIndexMax(bounds.east);
-    if (startX > endX) {
-      final tmp = startX;
-      startX = endX;
-      endX = tmp;
-    }
-
-    var startY = latToIndexMin(bounds.north);
-    var endY = latToIndexMax(bounds.south);
-    if (startY > endY) {
-      final tmp = startY;
-      startY = endY;
-      endY = tmp;
-    }
+    final startX = lonToIndex(bounds.west);
+    final endX = lonToIndex(bounds.east);
+    final startY = latToIndex(bounds.north);
+    final endY = latToIndex(bounds.south);
 
     final newPolygons = <Polygon>[];
-
     for (var y = startY; y <= endY; y += stepCells) {
-      final yEnd = math.min(y + stepCells, endY + 1);
       for (var x = startX; x <= endX; x += stepCells) {
-        final xEnd = math.min(x + stepCells, endX + 1);
         newPolygons.add(
           _buildCellPolygon(
             service,
             x,
-            xEnd,
+            math.min(x + stepCells, endX + 1),
             y,
-            yEnd,
+            math.min(y + stepCells, endY + 1),
             borderColor: zoom >= 18
                 ? Colors.white.withOpacity(0.4)
                 : Colors.white.withOpacity(0.2),
@@ -671,9 +436,7 @@ class _MapScreenState extends State<MapScreen> {
       }
     }
 
-    setState(() {
-      _gridPolygons = newPolygons;
-    });
+    setState(() => _gridPolygons = newPolygons);
   }
 
   Polygon _buildCellPolygon(
@@ -685,23 +448,10 @@ class _MapScreenState extends State<MapScreen> {
     required Color borderColor,
     Color? fillColor,
   }) {
-    final effectiveEndX = math.max(startX, endX);
-    final effectiveEndY = math.max(startY, endY);
-
-    double lonFromIndex(int index) {
-      return service.leftLon +
-          (index * service.cellSizeM) / service.metersPerDegLon;
-    }
-
-    double latFromIndex(int index) {
-      return service.topLat -
-          (index * service.cellSizeM) / service.metersPerDegLat;
-    }
-
-    final west = lonFromIndex(startX);
-    final east = lonFromIndex(effectiveEndX);
-    final north = latFromIndex(startY);
-    final south = latFromIndex(effectiveEndY);
+    final west = service.leftLon + (startX * service.cellSizeM) / service.metersPerDegLon;
+    final east = service.leftLon + (endX * service.cellSizeM) / service.metersPerDegLon;
+    final north = service.topLat - (startY * service.cellSizeM) / service.metersPerDegLat;
+    final south = service.topLat - (endY * service.cellSizeM) / service.metersPerDegLat;
 
     final points = <LatLng>[
       LatLng(north, west),
@@ -732,9 +482,7 @@ class _MapScreenState extends State<MapScreen> {
   @override
   Widget build(BuildContext context) {
     if (_isLoading || _arenaCenter == null) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator()),
-      );
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
     final highlightPolygons = <Polygon>[];
@@ -746,31 +494,24 @@ class _MapScreenState extends State<MapScreen> {
       appBar: AppBar(
         title: Text('GeoCodeX – Mission Map (${widget.role.toUpperCase()})'),
         actions: [
-          // Sync indicator
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8.0),
             child: Center(
               child: Row(
-                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(
-                    Icons.sync,
-                    color: _syncActive ? Colors.green : Colors.grey,
-                    size: 20,
-                  ),
+                  Icon(Icons.sync,
+                      color: _syncActive ? Colors.green : Colors.grey, size: 20),
                   const SizedBox(width: 4),
                   Text(
                     '${_peerMarkers.length}',
                     style: TextStyle(
-                      color: _syncActive ? Colors.green : Colors.grey,
-                      fontWeight: FontWeight.bold,
-                    ),
+                        color: _syncActive ? Colors.green : Colors.grey,
+                        fontWeight: FontWeight.bold),
                   ),
                 ],
               ),
             ),
           ),
-          // Chat icon with badge
           Stack(
             children: [
               IconButton(
@@ -781,14 +522,10 @@ class _MapScreenState extends State<MapScreen> {
                     context,
                     MaterialPageRoute(builder: (_) => const ChatScreen()),
                   );
-                  // Refresh unread count when returning
                   if (_currentUsername != null) {
                     final count = await _authDb.getUnreadCount(_currentUsername!);
-                    setState(() {
-                      _unreadChatCount = count;
-                    });
+                    setState(() => _unreadChatCount = count);
                   }
-                  // If a code was returned, locate it
                   if (result != null && _geoService != null) {
                     _codeController.text = result;
                     _handleLocateCode();
@@ -805,16 +542,10 @@ class _MapScreenState extends State<MapScreen> {
                       color: Colors.red,
                       shape: BoxShape.circle,
                     ),
-                    constraints: const BoxConstraints(
-                      minWidth: 16,
-                      minHeight: 16,
-                    ),
+                    constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
                     child: Text(
                       '$_unreadChatCount',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 10,
-                      ),
+                      style: const TextStyle(color: Colors.white, fontSize: 10),
                       textAlign: TextAlign.center,
                     ),
                   ),
@@ -837,9 +568,7 @@ class _MapScreenState extends State<MapScreen> {
               initialZoom: _currentZoom,
               minZoom: 3,
               maxZoom: 20,
-              interactionOptions: const InteractionOptions(
-                flags: InteractiveFlag.all, // Enable all gestures
-              ),
+              interactionOptions: const InteractionOptions(flags: InteractiveFlag.all),
               cameraConstraint: CameraConstraint.contain(
                 bounds: LatLngBounds(
                   const LatLng(-90, -180),
@@ -856,83 +585,43 @@ class _MapScreenState extends State<MapScreen> {
                 PolygonLayer(polygons: _gridPolygons),
               if (highlightPolygons.isNotEmpty)
                 PolygonLayer(polygons: highlightPolygons),
-              // Peer markers must be last to appear above grid
-              MarkerLayer(markers: [
-                ..._staticMarkers,
-                ..._peerMarkers.values,
-              ]),
+              MarkerLayer(markers: [..._staticMarkers, ..._peerMarkers.values]),
             ],
           ),
           if (_isRescuer)
-          Positioned(
-            top: 16,
-            left: 16,
-            right: 16,
-            child: Card(
-              margin: EdgeInsets.zero,
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      'Arena center: '
-                      '${_arenaCenter!.latitude.toStringAsFixed(6)}, '
-                      '${_arenaCenter!.longitude.toStringAsFixed(6)}',
-                      style: Theme.of(context).textTheme.bodyMedium,
-                    ),
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: _codeController,
-                      textCapitalization: TextCapitalization.characters,
-                      decoration: const InputDecoration(
-                          labelText: 'Enter 7-character grid code',
-                        border: OutlineInputBorder(),
-                      ),
-                      maxLength: 7,
-                    ),
-                    ElevatedButton(
-                      onPressed: _handleLocateCode,
-                      child: const Text('Locate Code'),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          if (_isVictim)
             Positioned(
               top: 16,
               left: 16,
               right: 16,
               child: Card(
                 margin: EdgeInsets.zero,
-                color: Colors.red.withOpacity(0.1),
                 child: Padding(
                   padding: const EdgeInsets.all(12),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Row(
-                        children: [
-                          Icon(Icons.info_outline, color: Colors.red.shade700),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'Victim Mode: You can share your location and geocode.',
-                              style: TextStyle(
-                                color: Colors.red.shade700,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                        ],
-                    ),
-                  ],
+                      Text(
+                        'Arena center: ${_arenaCenter!.latitude.toStringAsFixed(6)}, ${_arenaCenter!.longitude.toStringAsFixed(6)}',
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: _codeController,
+                        textCapitalization: TextCapitalization.characters,
+                        decoration: const InputDecoration(
+                          labelText: 'Enter 5-character Base-36 code',
+                          border: OutlineInputBorder(),
+                        ),
+                        maxLength: 5,
+                      ),
+                      ElevatedButton(
+                        onPressed: _handleLocateCode,
+                        child: const Text('Locate Code'),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
         ],
       ),
       floatingActionButton: Padding(
@@ -940,22 +629,14 @@ class _MapScreenState extends State<MapScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (_isRescuer) ...[
-            FloatingActionButton.extended(
-              heroTag: 'toggle_grid',
-              onPressed: _toggleGrid,
-              icon: Icon(_gridVisible ? Icons.grid_off : Icons.grid_on),
-              label: Text(_gridVisible ? 'Hide Grid' : 'Show Grid'),
-            ),
-            const SizedBox(height: 12),
+            if (_isRescuer)
               FloatingActionButton.extended(
-                heroTag: 'locate_code',
-                onPressed: _handleLocateCode,
-                icon: const Icon(Icons.search),
-                label: const Text('Locate Code'),
+                heroTag: 'toggle_grid',
+                onPressed: _toggleGrid,
+                icon: Icon(_gridVisible ? Icons.grid_off : Icons.grid_on),
+                label: Text(_gridVisible ? 'Hide Grid' : 'Show Grid'),
               ),
-              const SizedBox(height: 12),
-            ],
+            const SizedBox(height: 12),
             FloatingActionButton.extended(
               heroTag: 'my_location',
               onPressed: _goToMyLocation,
@@ -963,8 +644,8 @@ class _MapScreenState extends State<MapScreen> {
               label: const Text('My Location'),
             ),
             if (_isVictim) ...[
-            const SizedBox(height: 12),
-            FloatingActionButton.extended(
+              const SizedBox(height: 12),
+              FloatingActionButton.extended(
                 heroTag: 'share_location',
                 onPressed: _handleSendHelp,
                 icon: const Icon(Icons.share_location),
@@ -975,5 +656,64 @@ class _MapScreenState extends State<MapScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _handleSendHelp() async {
+    if (_currentLocation == null || _currentUsername == null) {
+      _showSnackBar('Location not available', isError: true);
+      return;
+    }
+    if (_peerSync.isRunning) {
+      _peerSync.updateLocation(
+        username: _currentUsername!,
+        role: widget.role,
+        position: _currentLocation!,
+      );
+      _showSnackBar('Help request sent! Rescuers will see your location.');
+    } else {
+      _showSnackBar('Peer sync not active', isError: true);
+    }
+  }
+
+  Future<void> _goToMyLocation() async {
+    try {
+      var serviceEnabled = await _location.serviceEnabled();
+      if (!serviceEnabled) {
+        serviceEnabled = await _location.requestService();
+        if (!serviceEnabled) return;
+      }
+      var permission = await _location.hasPermission();
+      if (permission == PermissionStatus.denied) {
+        permission = await _location.requestPermission();
+        if (permission != PermissionStatus.granted) return;
+      }
+      final data = await _location.getLocation();
+      if (data.latitude == null || data.longitude == null) return;
+      final destination = LatLng(data.latitude!, data.longitude!);
+      _mapController.move(destination, math.max(_currentZoom, 16));
+      _showSnackBar('Centered on your current location.');
+    } catch (e) {
+      _showSnackBar('Failed to locate: $e', isError: true);
+    }
+  }
+
+  Future<void> _handleLogout() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Logout'),
+        content: const Text('Are you sure you want to logout?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Logout')),
+        ],
+      ),
+    );
+    if (confirm == true) {
+      _peerSync.stop();
+      await _authService.logout();
+      if (!mounted) return;
+      Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const AuthSetupScreen()));
+    }
   }
 }
