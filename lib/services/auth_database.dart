@@ -28,9 +28,10 @@ class AuthDatabase {
 
     return openDatabase(
       fullPath,
-      version: 1,
+      version: 2,
       onConfigure: _onConfigure,
       onCreate: _onCreate,
+      onUpgrade: _onUpgrade,
     );
   }
 
@@ -50,6 +51,33 @@ class AuthDatabase {
         lastLogin TEXT
       );
     ''');
+
+    await db.execute('''
+      CREATE TABLE messages(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sender TEXT NOT NULL,
+        receiver TEXT NOT NULL,
+        message TEXT NOT NULL,
+        timestamp TEXT NOT NULL,
+        read INTEGER DEFAULT 0
+      );
+    ''');
+  }
+
+  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 2) {
+      // Add messages table for existing databases
+      await db.execute('''
+        CREATE TABLE IF NOT EXISTS messages(
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          sender TEXT NOT NULL,
+          receiver TEXT NOT NULL,
+          message TEXT NOT NULL,
+          timestamp TEXT NOT NULL,
+          read INTEGER DEFAULT 0
+        );
+      ''');
+    }
   }
 
   /// Registers a new user with the provided credentials and role.
@@ -115,6 +143,91 @@ class AuthDatabase {
       where: 'username = ?',
       whereArgs: [username],
     );
+  }
+
+  /// Saves a chat message to the database.
+  Future<int> saveMessage({
+    required String sender,
+    required String receiver,
+    required String message,
+  }) async {
+    final db = await database;
+    final timestamp = DateTime.now().toIso8601String();
+    return await db.insert(
+      'messages',
+      {
+        'sender': sender,
+        'receiver': receiver,
+        'message': message,
+        'timestamp': timestamp,
+        'read': 0,
+      },
+    );
+  }
+
+  /// Gets all messages for a conversation between two users.
+  Future<List<Map<String, dynamic>>> getMessages({
+    required String user1,
+    required String user2,
+  }) async {
+    final db = await database;
+    return await db.query(
+      'messages',
+      where: '(sender = ? AND receiver = ?) OR (sender = ? AND receiver = ?)',
+      whereArgs: [user1, user2, user2, user1],
+      orderBy: 'timestamp ASC',
+    );
+  }
+
+  /// Gets all unique conversation partners for a user.
+  Future<List<String>> getConversationPartners(String username) async {
+    final db = await database;
+    final senders = await db.query(
+      'messages',
+      columns: ['DISTINCT sender'],
+      where: 'receiver = ?',
+      whereArgs: [username],
+    );
+    final receivers = await db.query(
+      'messages',
+      columns: ['DISTINCT receiver'],
+      where: 'sender = ?',
+      whereArgs: [username],
+    );
+
+    final partners = <String>{};
+    for (final row in senders) {
+      partners.add(row['sender'] as String);
+    }
+    for (final row in receivers) {
+      partners.add(row['receiver'] as String);
+    }
+    partners.remove(username); // Remove self
+    return partners.toList();
+  }
+
+  /// Marks messages as read.
+  Future<void> markMessagesAsRead({
+    required String sender,
+    required String receiver,
+  }) async {
+    final db = await database;
+    await db.update(
+      'messages',
+      {'read': 1},
+      where: 'sender = ? AND receiver = ?',
+      whereArgs: [sender, receiver],
+    );
+  }
+
+  /// Gets unread message count for a user.
+  Future<int> getUnreadCount(String username) async {
+    final db = await database;
+    final result = await db.rawQuery(
+      'SELECT COUNT(*) as count FROM messages WHERE receiver = ? AND read = 0',
+      [username],
+    );
+    return (result.first['count'] as int?) ?? 0;
   }
 
   /// Closes the database connection (useful for testing).

@@ -20,6 +20,32 @@ class AuthService {
   static const String _keyUsername = 'saved_username';
   static const String _keyRole = 'saved_role';
 
+  /// Shared secret key for peer sync message signatures.
+  /// In production, this should be configurable or derived from user credentials.
+  static const String _secretKey = 'geocodex_peer_sync_secret_2024';
+
+  /// Gets the secret key for signature verification.
+  static String getSecretKey() => _secretKey;
+
+  /// Generates a signature for a peer sync message.
+  /// signature = sha256(username + timestamp + secretKey)
+  static String generateSignature(String username, int timestamp) {
+    final message = '$username$timestamp$_secretKey';
+    final bytes = utf8.encode(message);
+    final digest = sha256.convert(bytes);
+    return digest.toString();
+  }
+
+  /// Verifies a signature for a peer sync message.
+  static bool verifySignature(
+    String username,
+    int timestamp,
+    String signature,
+  ) {
+    final expected = generateSignature(username, timestamp);
+    return expected == signature;
+  }
+
   /// Hashes a password using SHA-256.
   String _hashPassword(String password) {
     final bytes = utf8.encode(password);
