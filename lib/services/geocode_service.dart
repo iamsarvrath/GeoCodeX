@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
+
 class GeoCodeService {
   GeoCodeService({
     required this.centerLat,
@@ -56,7 +58,9 @@ class GeoCodeService {
       buffer.write(_alphabet[r]);
       n ~/= 36;
     }
-    while (buffer.length < length) buffer.write('0');
+    while (buffer.length < length) {
+      buffer.write('0');
+    }
     final result = buffer.toString().split('').reversed.join();
     return result.substring(0, length);
   }
@@ -108,7 +112,7 @@ class GeoCodeService {
   void testExample() {
     final code = latLonToCode(centerLat, centerLon);
     final (lat, lon) = codeToLatLon(code);
-    print('Center: $centerLat,$centerLon → Code: $code');
-    print('Decoded → $lat,$lon');
+    debugPrint('Center: $centerLat,$centerLon → Code: $code');
+    debugPrint('Decoded → $lat,$lon');
   }
 }

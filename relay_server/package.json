@@ -1,0 +1,14 @@
+{
+  "name": "geocodex-relay",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "WebSocket relay for GeoCodeX peer synchronization",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
+

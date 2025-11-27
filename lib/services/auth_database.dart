@@ -145,6 +145,30 @@ class AuthDatabase {
     );
   }
 
+  /// Gets a user by username.
+  /// Returns user data as a map, or null if not found.
+  Future<Map<String, dynamic>?> getUserByUsername(String username) async {
+    final db = await database;
+    final result = await db.query(
+      'users',
+      where: 'username = ?',
+      whereArgs: [username],
+      limit: 1,
+    );
+
+    if (result.isEmpty) {
+      return null;
+    }
+
+    return {
+      'id': result[0]['id'],
+      'username': result[0]['username'] as String,
+      'role': result[0]['role'] as String,
+      'createdAt': result[0]['createdAt'] as String,
+      'lastLogin': result[0]['lastLogin'] as String?,
+    };
+  }
+
   /// Saves a chat message to the database.
   Future<int> saveMessage({
     required String sender,
